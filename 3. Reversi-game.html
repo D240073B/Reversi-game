@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<title>Reversi Game</title>
+	<style type="text/css">
+		[v-cloak] {
+			display: none;
+		}
+
+		p{
+			text-align: center;
+			margin: 8px 0;
+		}
+
+		.controls{
+			display: flex;
+			justify-content: center;
+			gap: 10px;
+			margin: 10px 0 16px;
+			flex-wrap: wrap;
+		}
+
+		button{
+			padding: 8px 12px;
+			border: 1px solid #444;
+			background: #f7f7f7;
+			cursor: pointer;
+			border-radius: 4px;
+		}
+
+		button:disabled{
+			opacity: 0.6;
+			cursor: not-allowed;
+		}
+
+		#flex{
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			gap: 20px;
+			flex-wrap: wrap;
+		}
+
+		table{
+			border-spacing: 0;
+			border: 1px solid #444;
+		}
+
+		td{
+			background: #27AE60;
+			border: 1px solid #444;
+			width: 60px;
+			height: 60px;
+			position: relative;
+		}
+
+		tr:nth-child(odd) td:nth-child(odd), tr:nth-child(even) td:nth-child(even){
+			background: #229954;
+		}
+
+		td.hint::after{
+			content: "";
+			display: block;
+			width: 12px;
+			height: 12px;
+			margin: 24px;
+			border-radius: 50%;
+			background: rgba(255,255,255,0.75);
+		}
+
+		td.tip{
+			box-shadow: inset 0 0 0 3px #FFD54F;
+		}
+
+		.piece-W::before, .piece-B::before{
+			content: "";
+			display: block;
+			width: 48px;
+			height: 48px;
+			margin: 6px;
+			border-radius: 50%;
+			box-shadow: 1px 1px 5px #000000;
+			transform: scale(1);
+		}
+
+		td.flip-anim::before{
+			animation: pieceFlip 280ms ease-out;
+		}
+
+		@keyframes pieceFlip {
+			0% { transform: scale(0.2) rotateY(90deg); opacity: 0.25; }
+			70% { transform: scale(1.1) rotateY(0deg); opacity: 1; }
+			100% { transform: scale(1) rotateY(0deg); opacity: 1; }
+		}
+
+		.piece-W::before{
+			background-image: linear-gradient(#FFF, #CCC);
+		}
+
+		.piece-B::before{
+			background-image: linear-gradient(#555, #000);
+		}
+
+		.move-log{
+			width: 320px;
+			max-height: 500px;
+			overflow-y: auto;
+			border: 1px solid #444;
+			background: #fafafa;
+			padding: 10px;
+			box-sizing: border-box;
+		}
+
+		.move-log h3{
+			margin: 0 0 8px;
+			font-size: 16px;
+		}
+
+		.move-log ul{
+			margin: 0;
+			padding-left: 18px;
+		}
+
+		.move-log li{
+			margin: 4px 0;
+			font-size: 13px;
+		}
+	</style>
+</head>
+<body>
+	<div id="app" v-cloak>
+		<p>Current turn: {{ turn == 'W' ? 'White' : 'Black' }} player</p>
+		<p>Score - White: {{ score.W }} | Black: {{ score.B }}</p>
+		<p v-if="gameOver">
+			Game Over -
+			<span v-if="score.W > score.B">White wins!</span>
+			<span v-else-if="score.B > score.W">Black wins!</span>
+			<span v-else>Draw!</span>
+		</p>
+		<p v-else-if="validMoves.length === 0">
+			No valid move for {{ turn == 'W' ? 'White' : 'Black' }}. Turn will pass.
+		</p>
+		<div class="controls">
+			<button @click="undo" :disabled="history.length === 0 || isComputerThinking">Regret (Undo)</button>
+			<button @click="undoPair" :disabled="!canUndoPair">Undo 2 Moves</button>
+			<button @click="showTip = !showTip" :disabled="gameOver">{{ showTip ? 'Hide Tip' : 'Play by Tip' }}</button>
+			<button @click="resetGame">Reset</button>
+			<label>
+				Difficulty:
+				<select v-model="difficulty" :disabled="isComputerThinking">
+					<option value="easy">Easy</option>
+					<option value="medium">Medium</option>
+					<option value="hard">Hard</option>
+				</select>
+			</label>
+			<label>
+				<input type="checkbox" v-model="vsComputer" :disabled="isComputerThinking"> Player vs Computer (Black)
+			</label>
+		</div>
+		<div id="flex">
+			<table>
+				<tr v-for="(row, rowKey, index) in game" :key="rowKey">
+					<td
+						v-for="(col, colKey, index) in row"
+						:key="colKey"
+						:class="cellClass(rowKey, colKey, col)"
+						@click="click(rowKey, colKey)">
+					</td>
+				</tr>
+			</table>
+			<div class="move-log">
+				<h3>Move History</h3>
+				<p v-if="moveLog.length === 0">No moves yet.</p>
+				<ul v-else>
+					<li v-for="(entry, idx) in moveLog" :key="idx">
+						{{ idx + 1 }}. {{ entry.player === 'W' ? 'White' : 'Black' }} to ({{ entry.row + 1 }}, {{ entry.col + 1 }}) - flipped {{ entry.flipped }}
+					</li>
+				</ul>
+			</div>
+		</div>
+	</div>
+
+	<!-- Quiz test instructions:
+	==========================
+	1. Check slot available
+	2. Flipped over opponent's piece
+	3. Write victory condition
+	4. Write draw condition
+	5. Show where you can put the piece
+	6. Score display
+	7. Regret piece
+	8. Play by tip
+	9. Player vs Computer
+	==========================
+	* Try your best to complete the above quiz
+	* You may skip the task when you can't complete it -->
+
+	<script src="https://cdn.jsdelivr.net/npm/vue/dist/vue.js"></script>
+	<script type="text/javascript">
+		var app = new Vue({
+			el: '#app',
+			data: {
+				turn: 'W',
+				game: [
+					['','','','','','','',''],
+					['','','','','','','',''],
+					['','','','','','','',''],
+					['','','','W','B','','',''],
+					['','','','B','W','','',''],
+					['','','','','','','',''],
+					['','','','','','','',''],
+					['','','','','','','','']
+				],
+				history: [],
+				moveLog: [],
+				animatedCells: {},
+				showTip: false,
+				vsComputer: false,
+				difficulty: 'medium',
+				computerPlayer: 'B',
+				isComputerThinking: false,
+				positionWeight: [
+					[120,-20,20,5,5,20,-20,120],
+					[-20,-40,-5,-5,-5,-5,-40,-20],
+					[20,-5,15,3,3,15,-5,20],
+					[5,-5,3,3,3,3,-5,5],
+					[5,-5,3,3,3,3,-5,5],
+					[20,-5,15,3,3,15,-5,20],
+					[-20,-40,-5,-5,-5,-5,-40,-20],
+					[120,-20,20,5,5,20,-20,120]
+				],
+				directions: [
+					[-1,0],
+					[0,1],
+					[1,0],
+					[0,-1],
+					[-1,-1],
+					[-1,1],
+					[1,1],
+					[1,-1]
+				]
+			},
+			computed: {
+				score(){
+					var w = 0
+					var b = 0
+					for(var r = 0; r < 8; r++){
+						for(var c = 0; c < 8; c++){
+							if(this.game[r][c] === 'W') w++
+							if(this.game[r][c] === 'B') b++
+						}
+					}
+					return { W: w, B: b }
+				},
+				validMoves(){
+					return this.getValidMoves(this.turn)
+				},
+				gameOver(){
+					return this.getValidMoves('W').length === 0 && this.getValidMoves('B').length === 0
+				},
+				canUndoPair(){
+					return this.vsComputer && !this.isComputerThinking && this.history.length >= 2
+				},
+				tipMove(){
+					return this.chooseBestMove(this.turn, this.game, this.difficulty)
+				}
+			},
+			watch: {
+				turn(){
+					this.passIfNeeded()
+					this.maybeComputerMove()
+				},
+				vsComputer(){
+					this.maybeComputerMove()
+				}
+			},
+			methods: {
+				cloneBoard(board){
+					return board.map(function(row){
+						return row.slice()
+					})
+				},
+				cloneMoveLog(log){
+					return log.map(function(entry){
+						return {
+							player: entry.player,
+							row: entry.row,
+							col: entry.col,
+							flipped: entry.flipped
+						}
+					})
+				},
+				cellKey(row, col){
+					return row + '-' + col
+				},
+				pushSnapshot(){
+					this.history.push({
+						game: this.cloneBoard(this.game),
+						turn: this.turn,
+						moveLog: this.cloneMoveLog(this.moveLog)
+					})
+				},
+				restoreSnapshot(snapshot){
+					this.game = this.cloneBoard(snapshot.game)
+					this.turn = snapshot.turn
+					this.moveLog = this.cloneMoveLog(snapshot.moveLog || [])
+					this.animatedCells = {}
+				},
+				isOnBoard(r, c){
+					return r >= 0 && r < 8 && c >= 0 && c < 8
+				},
+				opponent(player){
+					return player === 'W' ? 'B' : 'W'
+				},
+				getFlips(row, col, player, board){
+					if(!board) board = this.game
+					if(board[row][col] !== '') return []
+
+					var enemy = this.opponent(player)
+					var all = []
+
+					for(var i = 0; i < this.directions.length; i++){
+						var dir = this.directions[i]
+						var r = row + dir[0]
+						var c = col + dir[1]
+						var line = []
+
+						while(this.isOnBoard(r, c) && board[r][c] === enemy){
+							line.push([r, c])
+							r += dir[0]
+							c += dir[1]
+						}
+
+						if(line.length > 0 && this.isOnBoard(r, c) && board[r][c] === player){
+							all = all.concat(line)
+						}
+					}
+
+					return all
+				},
+				getValidMoves(player, board){
+					if(!board) board = this.game
+					var moves = []
+					for(var r = 0; r < 8; r++){
+						for(var c = 0; c < 8; c++){
+							var flips = this.getFlips(r, c, player, board)
+							if(flips.length > 0){
+								moves.push({ row: r, col: c, flips: flips })
+							}
+						}
+					}
+					return moves
+				},
+				applyMove(row, col, player){
+					var flips = this.getFlips(row, col, player)
+					if(flips.length === 0) return false
+
+					var changed = [[row, col]].concat(flips)
+					var ok = this.applyMoveOnBoard(this.game, row, col, player, flips)
+					if(ok){
+						this.triggerFlipAnimation(changed)
+					}
+					return ok
+				},
+				applyMoveOnBoard(board, row, col, player, flips){
+					var moveFlips = flips || this.getFlips(row, col, player, board)
+					if(moveFlips.length === 0) return false
+
+					board[row].splice(col, 1, player)
+					for(var i = 0; i < moveFlips.length; i++){
+						var pos = moveFlips[i]
+						board[pos[0]].splice(pos[1], 1, player)
+					}
+					return true
+				},
+				triggerFlipAnimation(changedPositions){
+					var next = {}
+					for(var i = 0; i < changedPositions.length; i++){
+						next[this.cellKey(changedPositions[i][0], changedPositions[i][1])] = true
+					}
+					this.animatedCells = next
+
+					var self = this
+					setTimeout(function(){
+						self.animatedCells = {}
+					}, 300)
+				},
+				announceGameResult(){
+					if(!this.gameOver) return false
+					if(this.score.W > this.score.B){
+						alert('Player White wins!')
+					} else if(this.score.B > this.score.W){
+						alert('Player Black wins!')
+					} else {
+						alert('Draw!')
+					}
+					return true
+				},
+				chooseBestMove(player, board){
+					var sourceBoard = board || this.game
+					var difficulty = arguments.length > 2 ? arguments[2] : this.difficulty
+					var moves = this.getValidMoves(player, sourceBoard)
+					if(moves.length === 0) return null
+
+					if(difficulty === 'hard'){
+						return this.chooseMinimaxMove(player, sourceBoard, 3)
+					}
+
+					if(difficulty === 'easy'){
+						var ranked = moves.map(function(move){
+							return {
+								move: move,
+								score: this.evaluateMove(move, player, sourceBoard)
+							}
+						}, this).sort(function(a, b){ return b.score - a.score })
+
+						var poolSize = Math.min(3, ranked.length)
+						var pick = Math.floor(Math.random() * poolSize)
+						return ranked[pick].move
+					}
+
+					var best = moves[0]
+					var bestScore = this.evaluateMove(best, player, sourceBoard)
+					for(var i = 1; i < moves.length; i++){
+						var score = this.evaluateMove(moves[i], player, sourceBoard)
+						if(score > bestScore){
+							best = moves[i]
+							bestScore = score
+						}
+					}
+
+					return best
+				},
+				evaluateMove(move, player, board){
+					var enemy = this.opponent(player)
+					var row = move.row
+					var col = move.col
+
+					var score = this.positionWeight[row][col]
+					score += move.flips.length * 2
+
+					if((row === 0 || row === 7) && (col === 0 || col === 7)){
+						score += 50
+					}
+
+					var xSquare = (row === 1 || row === 6) && (col === 1 || col === 6)
+					if(xSquare){
+						var cornerRow = row === 1 ? 0 : 7
+						var cornerCol = col === 1 ? 0 : 7
+						if(board[cornerRow][cornerCol] === '') score -= 25
+					}
+
+					var temp = this.cloneBoard(board)
+					this.applyMoveOnBoard(temp, row, col, player, move.flips)
+					var myMobility = this.getValidMoves(player, temp).length
+					var enemyMobility = this.getValidMoves(enemy, temp).length
+					score += (myMobility - enemyMobility) * 3
+
+					return score
+				},
+				evaluateBoard(board, perspective){
+					var enemy = this.opponent(perspective)
+					var myPieces = 0
+					var enemyPieces = 0
+					var positional = 0
+
+					for(var r = 0; r < 8; r++){
+						for(var c = 0; c < 8; c++){
+							if(board[r][c] === perspective){
+								myPieces++
+								positional += this.positionWeight[r][c]
+							} else if(board[r][c] === enemy){
+								enemyPieces++
+								positional -= this.positionWeight[r][c]
+							}
+						}
+					}
+
+					var myMoves = this.getValidMoves(perspective, board).length
+					var enemyMoves = this.getValidMoves(enemy, board).length
+					var mobility = (myMoves - enemyMoves) * 6
+					var discDiff = (myPieces - enemyPieces) * 2
+					return positional + mobility + discDiff
+				},
+				chooseMinimaxMove(player, board, depth){
+					var moves = this.getValidMoves(player, board)
+					if(moves.length === 0) return null
+
+					var bestMove = moves[0]
+					var bestScore = -Infinity
+					var alpha = -Infinity
+					var beta = Infinity
+
+					for(var i = 0; i < moves.length; i++){
+						var move = moves[i]
+						var temp = this.cloneBoard(board)
+						this.applyMoveOnBoard(temp, move.row, move.col, player, move.flips)
+						var score = this.minimax(temp, this.opponent(player), depth - 1, player, alpha, beta, 0)
+
+						if(score > bestScore){
+							bestScore = score
+							bestMove = move
+						}
+						alpha = Math.max(alpha, bestScore)
+					}
+
+					return bestMove
+				},
+				minimax(board, currentPlayer, depth, perspective, alpha, beta, passCount){
+					var moves = this.getValidMoves(currentPlayer, board)
+					if(depth === 0 || passCount === 2){
+						return this.evaluateBoard(board, perspective)
+					}
+
+					if(moves.length === 0){
+						return this.minimax(board, this.opponent(currentPlayer), depth - 1, perspective, alpha, beta, passCount + 1)
+					}
+
+					var isMaximizing = currentPlayer === perspective
+					if(isMaximizing){
+						var value = -Infinity
+						for(var i = 0; i < moves.length; i++){
+							var tempMax = this.cloneBoard(board)
+							this.applyMoveOnBoard(tempMax, moves[i].row, moves[i].col, currentPlayer, moves[i].flips)
+							value = Math.max(value, this.minimax(tempMax, this.opponent(currentPlayer), depth - 1, perspective, alpha, beta, 0))
+							alpha = Math.max(alpha, value)
+							if(beta <= alpha) break
+						}
+						return value
+					}
+
+					var minValue = Infinity
+					for(var j = 0; j < moves.length; j++){
+						var tempMin = this.cloneBoard(board)
+						this.applyMoveOnBoard(tempMin, moves[j].row, moves[j].col, currentPlayer, moves[j].flips)
+						minValue = Math.min(minValue, this.minimax(tempMin, this.opponent(currentPlayer), depth - 1, perspective, alpha, beta, 0))
+						beta = Math.min(beta, minValue)
+						if(beta <= alpha) break
+					}
+					return minValue
+				},
+				passIfNeeded(){
+					if(this.gameOver) return
+					if(this.validMoves.length === 0){
+						alert((this.turn === 'W' ? 'White' : 'Black') + ' has no valid move. Turn passes.')
+						this.turn = this.opponent(this.turn)
+					}
+				},
+				maybeComputerMove(){
+					if(!this.vsComputer || this.gameOver || this.turn !== this.computerPlayer || this.isComputerThinking) return
+
+					var moves = this.getValidMoves(this.computerPlayer)
+					if(moves.length === 0) return
+
+					this.isComputerThinking = true
+					var best = this.chooseBestMove(this.computerPlayer, this.game, this.difficulty)
+
+					var self = this
+					setTimeout(function(){
+						self.pushSnapshot()
+						self.applyMove(best.row, best.col, self.computerPlayer)
+						self.moveLog.push({
+							player: self.computerPlayer,
+							row: best.row,
+							col: best.col,
+							flipped: best.flips.length
+						})
+						if(self.announceGameResult()){
+							self.isComputerThinking = false
+							return
+						}
+						self.turn = self.opponent(self.turn)
+						self.isComputerThinking = false
+					}, 350)
+				},
+				undo(){
+					if(this.history.length === 0 || this.isComputerThinking) return
+					var prev = this.history.pop()
+					this.restoreSnapshot(prev)
+				},
+				undoPair(){
+					if(!this.canUndoPair) return
+					this.history.pop()
+					var prev = this.history.pop()
+					this.restoreSnapshot(prev)
+				},
+				resetGame(){
+					this.turn = 'W'
+					this.history = []
+					this.moveLog = []
+					this.animatedCells = {}
+					this.showTip = false
+					this.isComputerThinking = false
+					this.game = [
+						['','','','','','','',''],
+						['','','','','','','',''],
+						['','','','','','','',''],
+						['','','','W','B','','',''],
+						['','','','B','W','','',''],
+						['','','','','','','',''],
+						['','','','','','','',''],
+						['','','','','','','','']
+					]
+				},
+				cellClass(row, col, cell){
+					var classes = []
+					if(cell) classes.push('piece-' + cell)
+					if(this.animatedCells[this.cellKey(row, col)]) classes.push('flip-anim')
+
+					if(!cell){
+						var isValid = this.validMoves.some(function(m){ return m.row == row && m.col == col })
+						if(isValid) classes.push('hint')
+						if(this.showTip && this.tipMove && this.tipMove.row == row && this.tipMove.col == col){
+							classes.push('tip')
+						}
+					}
+
+					return classes.join(' ')
+				},
+				click(row, col){
+					if(this.gameOver || this.isComputerThinking) return
+
+					if(this.vsComputer && this.turn === this.computerPlayer){
+						return
+					}
+
+					if(this.game[row][col] != ''){
+						alert('Please select empty slot.')
+						return
+					}
+
+					var flips = this.getFlips(row, col, this.turn)
+					if(flips.length === 0){
+						alert('You cannot select this slot.')
+						return
+					}
+
+					this.pushSnapshot()
+
+					this.applyMove(row, col, this.turn)
+					this.moveLog.push({
+						player: this.turn,
+						row: row,
+						col: col,
+						flipped: flips.length
+					})
+
+					if(this.announceGameResult()){
+						return
+					}
+
+					this.turn = this.opponent(this.turn)
+				}
+			}
+		})
+	</script>
+</body>
+</html>
